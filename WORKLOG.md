@@ -1,4 +1,4 @@
-# Pixel Farm — work log
+# Loamlight — work log
 
 A running record so a fresh session can pick this up cold. Newest section last.
 

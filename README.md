@@ -1,4 +1,4 @@
-# Pixel Farm
+# Loamlight
 
 A small pixel farming sim in **one file**: `index.html`. Start with bare grass and one
 seed, and end up with twelve plots you tilled yourself, fenced pasture, sheds, hired
@@ -137,6 +137,14 @@ sound is measured solo at the default mix, and the full mix is checked for clipp
 The browser suite finds Chrome automatically (or set `CHROME=/path/to/chrome`), serves
 the folder itself, and drops screenshots in `/tmp/pixelfarm-shots`.
 
+## Where it lives
+
+- **Play it:** <https://bihim.github.io/loamlight/>
+- **Repo:** <https://github.com/bihim/loamlight> (GitHub Pages serves `main`, root folder)
+
+`WORKLOG.md` is the running record of what is built, what was decided and why, and
+what is still open — read that first if you are picking this up cold.
+
 ## Hosting
 
 This folder lives **inside the parent `~/Documents/Projects` git repo**, so it is not a
@@ -148,8 +156,8 @@ repo of its own yet.
 - **GitHub Pages** — Pages serves a repository, so this folder needs its own:
   ```
   cd pixel_farming_simulator
-  git init && git add . && git commit -m "Pixel Farm"
-  gh repo create pixel-farm --public --source=. --push
+  git init && git add . && git commit -m "Loamlight"
+  gh repo create loamlight --public --source=. --push
   ```
   then enable Pages on the `main` branch, root folder. (Creating a repo here makes it a
   nested repo inside `Projects`; if the parent's daily backup should keep tracking these
