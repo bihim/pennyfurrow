@@ -73,7 +73,7 @@ This session:
 15. First cottage is free; storms and night send animals into their shed.
 16. Seed picker strip above the tools: pick a seed, or Auto (best coins per minute).
 17. Settings: day length (2.5 / 5 / 10 / 20 min), 12-hour clock, pixel icons, reset.
-18. Tests rewritten for all of it: 109 logic checks, 167 browser checks, screenshots
+18. Tests rewritten for all of it: 109 logic checks, 180 browser checks, screenshots
     in `/tmp/pixelfarm-shots` (desktop, phone, isometric).
 19. Named **Pennyfurrow**, pushed to <https://github.com/bihim/pennyfurrow> and served
     at <https://bihim.github.io/pennyfurrow/>.
@@ -85,6 +85,19 @@ This session:
 - Animals cannot die while the game is closed, because the clock does not run.
 - Villagers leave after a delivery rather than lingering with nothing to say.
 - `PLOT_SPOTS` is kept only as a migration table and as a convenient grid for tests.
+
+## Added after the first deploy
+
+20. **Day cut.** `startCut(title, line, fn, hold)` fades the screen to black, runs a
+    callback while it is dark, names the new day, then fades back. Day rollover and
+    sleeping both use it; it runs on frame time, so it plays even while paused.
+21. **Interiors.** `inside` holds `{t, b, camX, camY, free}`. While it is set, `render()`
+    draws `drawInside()` in screen space instead of the world, and taps go to
+    `insideTap()`. `insideLayout()` is the single source of the room's geometry, read
+    by both the drawing and the hit tests, so what you tap is what you see. Rooms:
+    cottage (bed → sleep, table → goals, hearth, window → the weather), coop and barn
+    (nest → collect, feed sack → feed everyone here, water bowl, the herd on the straw
+    with health bars and hunger marks). The door or `Esc` leaves, through the same cut.
 
 ## Reviewed and fixed after the first deploy
 

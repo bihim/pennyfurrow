@@ -56,8 +56,14 @@ xdg-open index.html      # or: python3 -m http.server 8000
 - **The farm only runs while you are looking at it.** Close the tab, switch away or
   press **P** and the clock stops; come back and it carries on from exactly there.
   The pause button sits with the map controls at the lower right.
-- **Your first cottage is free.** Build it wherever you like, then tap it to sleep
-  through to morning.
+- **Your first cottage is free.** Build it wherever you like.
+- **You can go inside.** Tap the cottage, the coop or the barn and the screen fades to
+  black, then you are standing in the room: a bed to sleep in, a table, a window and a
+  lit hearth at home; nest boxes with today's eggs, a feed sack, a water bowl and your
+  animals on the straw in the sheds. Everything in there is tappable — collect from the
+  nest, feed everyone at once, sleep till morning. The door (or `Esc`) takes you out.
+- **The day change plays as a scene break**: the screen goes black, the new day and its
+  weather are named, then it comes back up. Sleeping in the bed does the same.
 - **Storms and nightfall send the animals into their shed** — a chicken with a coop or
   a cow with a barn takes cover on its own, and a little badge on the shed shows how
   many are inside. An animal with nowhere to go stays out in it.
@@ -126,9 +132,10 @@ from the ☰ menu (two taps).
 
 ```
 node tests/logic-tests.mjs      # 109 checks: rules, economy, saves, pacing
-node tests/browser-tests.mjs    # 167 checks: real clicks, touches, placement, weather,
-                                #             animal health, shelter, pause, the seed
-                                #             picker, market and spoilage, hands,
+node tests/browser-tests.mjs    # 180 checks: real clicks, touches, placement, weather,
+                                #             animal health, shelter, interiors, the
+                                #             day cut, pause, the seed picker, the
+                                #             market and spoilage, hands,
                                 #             the isometric view, footsteps and audio
                                 #             levels, in headless Chrome
 ```

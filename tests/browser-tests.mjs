@@ -318,10 +318,11 @@ await ev('closeModal();');
   await ev('S.nest = {egg:0, wool:0, milk:0}; player.x = player.tx = (bldOf("coop").x)*16; player.y = player.ty = (bldOf("coop").y+2)*16; updateCam(true);');
   await sleep(400);
   await tapTile(COOPXY[0], COOPXY[1]);
-  await sleep(1200);
-  ok(await ev('document.getElementById("modal").classList.contains("on")'), 'tapping the coop opens Animals and it stays open');
+  await sleep(2600);
+  ok(await ev('inside && inside.t') === 'coop', 'a real finger on the coop takes you inside it', await ev('inside && inside.t'));
   ok(await ev('S.coins') === coins0, 'no stray purchase from the same tap', [coins0, await ev('S.coins')]);
-  await clickSel('.sheet .x');
+  await ev('leaveInside();');
+  await sleep(1400);
 
   await ev('player.x = player.tx = MARKET.x*16; player.y = player.ty = (MARKET.y+2)*16; updateCam(true);');
   await sleep(300);
@@ -808,6 +809,85 @@ lines.push('== the free cottage, through the build sheet');
   ok(await ev('hasB("home")') === false, 'the cottage came back down');
   ok(await ev('S.coins') === 20, 'removing a free cottage refunds nothing', await ev('S.coins'));
   await ev('endPlace(); S.coins = 99999; startPlace("home"); doPlace(3,8); endPlace();');
+}
+
+lines.push('== the day change plays as a scene break');
+{
+  await ev('closeModal(); setPaused(false); dayCut.t = -1; S.t = DAY_LEN - 0.5; S.dayLen = 150;');
+  const d0 = await ev('S.day');
+  await sleep(1400);                                   // let the day roll over
+  ok(await ev('S.day') === d0 + 1, 'the day rolled over', [d0, await ev('S.day')]);
+  ok(await ev('dayCut.t') >= 0, 'the screen cut started with the new day', await ev('dayCut.t'));
+  ok(await ev('dayCut.title') === 'Day ' + (d0 + 1), 'the card names the new day', await ev('dayCut.title'));
+  await sleep(500);
+  ok(await ev('dayCutAlpha()') > 0.8, 'the screen goes black in the middle of it', await ev('dayCutAlpha()'));
+  await shot('d_daycut');
+  await sleep(2200);
+  ok(await ev('dayCut.t') === -1 && await ev('dayCutAlpha()') === 0, 'and it clears on its own',
+     [await ev('dayCut.t'), await ev('dayCutAlpha()')]);
+  // sleeping in the cottage uses the same cut
+  await ev('dayCut.t = -1; S.t = DAY_LEN*0.9; sleepTillMorning();');
+  await sleep(200);
+  ok(await ev('dayCut.t') >= 0, 'sleeping through the night plays it too', await ev('dayCut.t'));
+  await ev('dayCut.t = -1; S.dayLen = 300;');
+}
+
+lines.push('== stepping inside the coop and the cottage');
+{
+  await ev('closeModal(); setPaused(false); dayCut.t = -1; inside = null; S.coins = 99999;');
+  await ev(`if(!hasB('coop')){ startPlace('coop'); doPlace(14,3); endPlace(); }
+            if(!hasB('home')){ startPlace('home'); doPlace(3,8); endPlace(); } 1`);
+  await ev('S.nest = {egg:2, wool:0, milk:0};');
+  const coop = JSON.parse(await ev('JSON.stringify([bldOf("coop").x, bldOf("coop").y])'));
+  await ev(`player.x = player.tx = ${coop[0]}*16; player.y = player.ty = (${coop[1]}+2)*16; updateCam(true);`);
+  await sleep(300);
+  await clickTile(coop[0], coop[1]);
+  await sleep(2600);                                   // walk, then the cut
+  ok(await ev('inside && inside.t') === 'coop', 'tapping the coop takes you inside it', await ev('inside && inside.t'));
+  // a coop with birds in it, so the room has something to show
+  await ev(`S.animals = ['chicken','chicken','chicken'].map((t,i) => ({id:200+i,t,fed:i?500:0,pt:0,stock:0,
+    hp:i===2?55:100,dry:0,pen:false,x:14*16,y:4*16,tx:14*16,ty:4*16,wait:9,flip:false}));
+    S.t = DAY_LEN*0.45;`);
+  await sleep(400);
+  await shot('in_coop');
+  {
+    // the nest inside holds what the chickens laid
+    const hit = JSON.parse(await ev(`(()=>{ const h = insideHits().find(x => x.label.indexOf('Nest') === 0);
+      const q = document.getElementById('game').getBoundingClientRect();
+      return JSON.stringify({label: h.label,
+        x: q.left + (h.r.x + h.r.w/2)/view.w*q.width, y: q.top + (h.r.y + h.r.h/2)/view.h*q.height}); })()`));
+    ok(hit.label.includes('2'), 'the nest says what is waiting in it', hit.label);
+    await click(hit.x, hit.y);
+    await sleep(300);
+    ok(await ev('goodsOf("egg")') >= 2 && await ev('S.nest.egg') === 0,
+       'collecting from the nest fills your basket', [await ev('goodsOf("egg")'), await ev('S.nest.egg')]);
+  }
+  await send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+  await send('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+  await sleep(1400);
+  ok(await ev('inside') === null, 'Escape steps back outside');
+
+  // the cottage: a bed you can sleep in
+  const home = JSON.parse(await ev('JSON.stringify([bldOf("home").x, bldOf("home").y])'));
+  await ev(`player.x = player.tx = ${home[0]}*16; player.y = player.ty = (${home[1]}+2)*16; updateCam(true); S.t = DAY_LEN*0.9;`);
+  await sleep(300);
+  await clickTile(home[0], home[1]);
+  await sleep(2600);
+  ok(await ev('inside && inside.t') === 'home', 'tapping the cottage takes you into it', await ev('inside && inside.t'));
+  await shot('in_home');
+  {
+    const bed = JSON.parse(await ev(`(()=>{ const h = insideHits().find(x => x.label.indexOf('Bed') === 0);
+      const q = document.getElementById('game').getBoundingClientRect();
+      return JSON.stringify({x: q.left + (h.r.x + h.r.w/2)/view.w*q.width, y: q.top + (h.r.y + h.r.h/2)/view.h*q.height}); })()`));
+    await click(bed.x, bed.y);
+    await sleep(500);
+    const t = await ev('S.t / DAY_LEN');
+    ok(t > 0.2 && t < 0.3, 'the bed sleeps you through to morning', t);
+  }
+  await ev('leaveInside();');
+  await sleep(1400);
+  ok(await ev('inside') === null, 'and you walk back out of the cottage');
+  await ev('dayCut.t = -1;');
 }
 
 lines.push('== pause');

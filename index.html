@@ -2123,6 +2123,7 @@ function stepWorld(dt, offline){
     movePrices();
     spoilCheck();
     payWages();
+    if(!offline) startDayCut();
   }
 
   // weather
@@ -2476,7 +2477,14 @@ function endPtr(ev){
 cv.addEventListener('pointermove', ev => {
   if(ev.pointerType === 'touch'){ return; }
   if(dragging || ptrs.size){ hintEl.classList.add('hidden'); cv.style.cursor = 'grabbing'; return; }
-  const p0 = canvasPoint(ev), p = VM.pick(p0.x, p0.y);
+  const p0 = canvasPoint(ev);
+  if(inside){
+    const lbl = insideHint(p0.x, p0.y);
+    cv.style.cursor = lbl ? 'pointer' : '';
+    showHint(ev.clientX, ev.clientY, lbl);
+    return;
+  }
+  const p = VM.pick(p0.x, p0.y);
   const t = targetAt(p.x, p.y);
   hover = t;
   const act = t.kind !== 'ground';
@@ -2498,7 +2506,9 @@ cv.addEventListener('wheel', ev => {
 cv.addEventListener('click', ev => {
   unlockAudio();
   if(suppressClick){ suppressClick = false; return; }
-  const p0 = canvasPoint(ev), p = VM.pick(p0.x, p0.y);
+  const p0 = canvasPoint(ev);
+  if(inside){ insideTap(p0.x, p0.y); return; }
+  const p = VM.pick(p0.x, p0.y);
   tapWorld(p.x, p.y);
 });
 cv.addEventListener('contextmenu', ev => ev.preventDefault());
@@ -2548,10 +2558,11 @@ function hintFor(t){
   if(t.kind === 'market') return 'Market — buy and sell';
   if(t.kind === 'house'){
     const n = nestTotal(t.house);
-    if(n > 0) return 'Collect ' + n + ' from the basket';
-    return (t.house === 'coop' ? 'Coop' : 'Barn') + ' — your animals';
+    const nm = t.house === 'coop' ? 'Coop' : 'Barn';
+    return n > 0 ? 'Go into the ' + nm.toLowerCase() + ' — ' + n + ' waiting in the nest'
+                 : 'Go into the ' + nm.toLowerCase();
   }
-  if(t.kind === 'home') return 'Cottage — rest until morning';
+  if(t.kind === 'home') return 'Go into your cottage — bed, table, window';
   if(t.kind === 'trough') return (t.b.fill|0) > 0 ? 'Trough — ' + Math.round(t.b.fill) + '% full' : 'Fill the trough';
   if(t.kind === 'fence') return 'Fence';
   if(t.kind === 'plot'){
@@ -2599,24 +2610,17 @@ function tapWorld(px, py){
     walkTo(MARKET.x, MARKET.y+2, () => { faceToward(MARKET.x*TILE+8, MARKET.y*TILE); openShop('sell'); });
     return;
   }
-  if(t.kind === 'house'){
-    const house = t.house, b = t.b;
-    if(nestTotal(house) > 0 && b){
-      walkTo(b.x, b.y + PLACE[house].h, () => { faceToward(b.x*TILE+16, b.y*TILE+16); collectHouse(house); renderBar(); });
-      return;
-    }
-    openAnimals(); return;
+  if((t.kind === 'house' || t.kind === 'home') && t.b){
+    const b = t.b;
+    walkTo(b.x, b.y + PLACE[b.t].h, () => { faceToward(b.x*TILE+8, b.y*TILE+8); enterInside(b.t); });
+    return;
   }
   if(t.kind === 'trough'){
     const b = t.b;
     walkTo(b.x, b.y + 1, () => { faceToward(b.x*TILE+8, b.y*TILE+8); fillTrough(b); });
     return;
   }
-  if(t.kind === 'home'){
-    const b = t.b;
-    walkTo(b.x, b.y + PLACE.home.h, () => { faceToward(b.x*TILE+16, b.y*TILE+16); openRest(); });
-    return;
-  }
+
   if(t.kind === 'fence'){ toast('A fence. Use Build ▸ Remove to take it up'); return; }
   if(t.kind === 'plot'){
     const pi = t.i;
@@ -2635,7 +2639,7 @@ const keys = {};
 window.addEventListener('keydown', e => {
   if(e.key === 'v' || e.key === 'V'){ setView(VM.id === 'iso' ? 'flat' : 'iso'); return; }
   if(e.key === 'p' || e.key === 'P'){ setPaused(!paused); return; }
-  if(e.key === 'Escape'){ if(place){ endPlace(); toast('Stopped building'); return; } closeModal(); return; }
+  if(e.key === 'Escape'){ if(inside){ leaveInside(); return; } if(place){ endPlace(); toast('Stopped building'); return; } closeModal(); return; }
   if(modal.classList.contains('on')) return;        // modal has focus; don't drive the farmer
   const k = e.key.toLowerCase();
   keys[k] = true;
@@ -3126,6 +3130,7 @@ function sleepTillMorning(){
   simulate(Math.min(secs, OFFLINE_CAP), true);
   S.t = target;
   rollWeather(true);
+  startDayCut();
   banner('A new day on the farm.');
   renderHud(); renderBar();
 }
@@ -3927,6 +3932,13 @@ function render(dt){
   // deep woods beyond the map, so the world never ends in black
   ctx.fillStyle = '#20361f';
   ctx.fillRect(camX - 2, camY - 2, view.w + 4, view.h + 4);
+  if(inside){
+    ctx.restore();
+    drawInside(ctx);
+    drawDayCut(ctx);
+    return;
+  }
+
   VM.drawGround(ctx);
   drawHoverMark(ctx);
   drawGhost(ctx);
@@ -3944,6 +3956,312 @@ function render(dt){
   // night tint sits over the whole viewport
   const tint = dayTint();
   if(tint){ ctx.fillStyle = tint; ctx.fillRect(0,0,view.w,view.h); }
+
+  drawDayCut(ctx);
+}
+
+/* The day change plays like a scene break: the screen goes black, the new day
+   is named, then it comes back up. Purely visual — the farm keeps its clock. */
+const DAYCUT = {out: 0.55, hold: 1.1, back: 0.7};
+const dayCut = {t: -1, title: '', line: '', fn: null, ran: false, hold: DAYCUT.hold};
+function startCut(title, line, fn, hold){
+  if(dayCut.t >= 0 && dayCut.t < DAYCUT.out) return;      // already going dark
+  dayCut.t = 0; dayCut.title = title; dayCut.line = line || '';
+  dayCut.fn = fn || null; dayCut.ran = false;
+  dayCut.hold = hold === undefined ? DAYCUT.hold : hold;
+}
+function startDayCut(){
+  startCut('Day ' + S.day, WEATHER[S.weather] ? WEATHER[S.weather].name : '');
+}
+function dayCutAlpha(){
+  const t = dayCut.t, hold = dayCut.hold;
+  if(t < 0) return 0;
+  if(t < DAYCUT.out) return t / DAYCUT.out;
+  if(t < DAYCUT.out + hold) return 1;
+  const k = (t - DAYCUT.out - hold) / DAYCUT.back;
+  return clamp(1 - k, 0, 1);
+}
+function stepDayCut(dt){
+  if(dayCut.t < 0) return;
+  dayCut.t += dt;
+  // whatever the cut was hiding happens while the screen is black
+  if(!dayCut.ran && dayCut.t >= DAYCUT.out){
+    dayCut.ran = true;
+    const fn = dayCut.fn; dayCut.fn = null;
+    if(fn) fn();
+  }
+  if(dayCut.t > DAYCUT.out + dayCut.hold + DAYCUT.back) dayCut.t = -1;
+}
+function drawDayCut(g){
+  const a = dayCutAlpha();
+  if(a <= 0) return;
+  g.save();
+  g.fillStyle = 'rgba(8,8,12,' + a.toFixed(3) + ')';
+  g.fillRect(0, 0, view.w, view.h);
+  // the card only shows while the screen is fully dark
+  const held = dayCut.t >= DAYCUT.out && dayCut.t < DAYCUT.out + dayCut.hold;
+  if(held && dayCut.title){
+    const fadeIn = clamp((dayCut.t - DAYCUT.out) / .25, 0, 1);
+    const fadeOut = clamp((DAYCUT.out + dayCut.hold - dayCut.t) / .3, 0, 1);
+    g.globalAlpha = Math.min(fadeIn, fadeOut);
+    g.textAlign = 'center';
+    g.font = '10px ui-monospace, monospace';
+    g.fillStyle = '#f4e4c1';
+    g.fillText(dayCut.title, view.w/2, view.h/2 - 2);
+    g.font = '7px ui-monospace, monospace';
+    g.fillStyle = '#c3a978';
+    g.fillText(dayCut.line, view.w/2, view.h/2 + 9);
+    g.globalAlpha = 1;
+  }
+  g.restore();
+}
+
+/* ------------------------------ interiors ---------------------------------
+   Step inside the coop, the barn or your cottage. The room is drawn in screen
+   space (no camera), and everything in it is a labelled hot spot.          */
+let inside = null;                 // null, or {t, b, camX, camY, free}
+const ROOMS = {
+  coop: {name:'Coop',    floor:'#8a6239', wall:'#b2783f', dark:'#6b4a2a'},
+  barn: {name:'Barn',    floor:'#7a5a3a', wall:'#9c3c34', dark:'#6d2f29'},
+  home: {name:'Cottage', floor:'#9a7a52', wall:'#c8b48c', dark:'#8a6239'}
+};
+function enterInside(type){
+  const b = bldOf(type);
+  if(!b){ toast('Nothing to go into yet'); return; }
+  if(inside) return;
+  startCut(ROOMS[type].name, 'stepping inside', () => {
+    inside = {t: type, b, camX: cam.x, camY: cam.y, free: view.free};
+    cam.x = 0; cam.y = 0;
+    clearHover(); clearJobs();
+    renderBar();
+  }, .35);
+}
+function leaveInside(){
+  if(!inside) return;
+  const was = inside;
+  startCut('Outside', '', () => {
+    inside = null;
+    cam.x = was.camX; cam.y = was.camY; view.free = was.free;
+    clearHover(); updateCam(!view.free); clampCam();
+    renderBar();
+  }, .3);
+}
+/* Where the room sits on screen, in view units. */
+function roomBox(){
+  const w = Math.min(view.w - 16, 190), h = Math.min(view.h - 26, 120);
+  return {x: Math.round((view.w - w)/2), y: Math.round((view.h - h)/2) - 2, w, h};
+}
+/* Where everything in the room sits. The drawing and the hit tests read the
+   same numbers, so what you tap is always what you can see. */
+function insideLayout(){
+  const r = roomBox();
+  const floorY = r.y + r.h - 32;
+  const home = inside && inside.t === 'home';
+  return {
+    r, floorY,
+    door:   {x: r.x + r.w/2 - 11, y: r.y + r.h - 18, w: 22, h: 18},
+    bed:    {x: r.x + 10,         y: floorY - 28,    w: 46, h: 32},
+    table:  {x: r.x + r.w - 58,   y: floorY - 22,    w: 36, h: 26},
+    hearth: {x: r.x + 10,         y: floorY + 2,     w: 22, h: 16},
+    window: {x: home ? r.x + r.w/2 - 10 : r.x + r.w/2 + 24, y: r.y + 10, w: 20, h: 16},
+    nest:   {x: r.x + 8,          y: floorY - 30,    w: 42, h: 26},
+    sack:   {x: r.x + r.w - 48,   y: floorY - 26,    w: 32, h: 26},
+    bowl:   {x: r.x + r.w - 44,   y: floorY + 12,    w: 18, h: 7}
+  };
+}
+/* Everything you can tap in there, with the label the hint bar shows. */
+function insideHits(){
+  if(!inside) return [];
+  const L = insideLayout(), out = [];
+  out.push({r: L.door, label: 'Back outside', fn: leaveInside});
+  if(inside.t === 'home'){
+    out.push({r: L.bed, label: 'Bed — sleep until morning', fn: () => { sleepTillMorning(); }});
+    out.push({r: L.table, label: 'Table — your goals', fn: () => openGoals()});
+    out.push({r: L.hearth, label: 'Hearth — warm, and good for nothing else',
+              fn: () => toast('The fire crackles away')});
+    out.push({r: L.window, label: 'Window — the weather outside',
+              fn: () => toast(WEATHER[S.weather].tip)});
+  } else {
+    const prod = basketOf(inside.t);
+    out.push({r: L.nest,
+              label: prod ? 'Nest — ' + prod.n + ' ' + goodName(prod.prod) + ' to collect' : 'Nest — nothing yet',
+              fn: () => { if(prod) collectHouse(inside.t); else toast('Nothing laid yet'); }});
+    out.push({r: L.sack, label: 'Feed sack — feed everyone in here',
+              fn: () => {
+                let n = 0;
+                for(const a of S.animals) if(ANIMALS[a.t].house === inside.t && a.fed <= 0){ feedAnimal(a); n++; }
+                toast(n ? 'Fed ' + n : 'Nobody here is hungry');
+              }});
+    out.push({r: L.bowl, label: 'Water bowl', fn: () => toast(
+      (raining() || S.bld.some(b => b.t === 'trough' && (b.fill|0) > 0))
+        ? 'There is water for them' : 'Dry — fill a trough outside')});
+  }
+  return out;
+}
+function insideTap(sx, sy){
+  for(const h of insideHits()) if(sx >= h.r.x && sx <= h.r.x + h.r.w && sy >= h.r.y && sy <= h.r.y + h.r.h){
+    SFX.click(); h.fn(); return true;
+  }
+  return false;
+}
+function insideHint(sx, sy){
+  for(const h of insideHits()) if(sx >= h.r.x && sx <= h.r.x + h.r.w && sy >= h.r.y && sy <= h.r.y + h.r.h) return h.label;
+  return '';
+}
+function drawInside(g){
+  const room = ROOMS[inside.t], L = insideLayout(), r = L.r, floorY = L.floorY;
+  const night = S.t / DAY_LEN < .25 || S.t / DAY_LEN > .82;
+
+  g.fillStyle = '#140f0c'; g.fillRect(0, 0, view.w, view.h);
+
+  // --- back wall: upright planks, a beam at the top, a beam at the join
+  g.fillStyle = room.wall; g.fillRect(r.x, r.y, r.w, floorY - r.y);
+  for(let x = r.x; x < r.x + r.w; x += 7){
+    g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(x, r.y, 1, floorY - r.y);
+    g.fillStyle = 'rgba(255,255,255,.05)'; g.fillRect(x + 1, r.y, 1, floorY - r.y);
+  }
+  g.fillStyle = room.dark; g.fillRect(r.x, r.y, r.w, 4);
+  g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(r.x, floorY - 3, r.w, 3);
+
+  // --- floor: boards running away from you, strewn with straw
+  g.fillStyle = room.floor; g.fillRect(r.x, floorY, r.w, r.y + r.h - floorY);
+  for(let x = r.x; x < r.x + r.w; x += 11){
+    g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(x, floorY, 1, r.y + r.h - floorY);
+  }
+  g.fillStyle = 'rgba(0,0,0,.10)'; g.fillRect(r.x, floorY, r.w, 2);
+
+  // --- a window, and the light it throws on the floor
+  const wx = L.window.x, wy = L.window.y;
+  g.fillStyle = '#2b1f1a'; g.fillRect(wx - 2, wy - 2, 24, 20);
+  g.fillStyle = night ? '#24305e' : (raining() ? '#5c6b7a' : '#8fd0ee');
+  g.fillRect(wx, wy, 20, 16);
+  if(night){ g.fillStyle = '#f4e4c1'; g.fillRect(wx + 4, wy + 4, 2, 2); g.fillRect(wx + 14, wy + 10, 1, 1); }
+  else { g.fillStyle = 'rgba(255,255,255,.35)'; g.fillRect(wx + 2, wy + 2, 6, 5); }
+  g.fillStyle = '#4a3524'; g.fillRect(wx + 9, wy, 2, 16); g.fillRect(wx, wy + 7, 20, 2);
+  if(!night){
+    g.globalAlpha = .12; g.fillStyle = '#fff3dc';
+    g.beginPath();
+    g.moveTo(wx, wy + 16); g.lineTo(wx + 20, wy + 16);
+    g.lineTo(wx + 32, r.y + r.h); g.lineTo(wx - 12, r.y + r.h);
+    g.closePath(); g.fill(); g.globalAlpha = 1;
+  }
+
+  // --- the door home, with its frame
+  const door = L.door;
+  g.fillStyle = '#3a2a1c'; g.fillRect(door.x - 2, door.y - 2, door.w + 4, door.h + 2);
+  g.fillStyle = '#2b1f1a'; g.fillRect(door.x, door.y, door.w, door.h);
+  g.fillStyle = night ? '#1b2440' : '#6f9b5a';
+  g.fillRect(door.x + 2, door.y + 2, door.w - 4, door.h - 2);
+  g.fillStyle = '#f2c14b'; g.fillRect(door.x + door.w - 5, door.y + 7, 2, 2);
+  g.textAlign = 'center'; g.font = '5px ui-monospace, monospace';
+  g.fillStyle = '#f4e4c1'; g.fillText('OUT', door.x + door.w/2, door.y - 4);
+
+  if(inside.t === 'home'){
+    // bed, standing on the floor
+    const b = L.bed;
+    g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(b.x + 2, b.y + b.h - 2, b.w - 4, 2);
+    g.fillStyle = '#5c3a1e'; g.fillRect(b.x, b.y, b.w, b.h - 4);
+    g.fillStyle = '#7a4f2a'; g.fillRect(b.x, b.y, b.w, 4);
+    g.fillStyle = '#d9d2c4'; g.fillRect(b.x + 2, b.y + 4, b.w - 4, 12);
+    g.fillStyle = '#b23a48'; g.fillRect(b.x + 2, b.y + 14, b.w - 4, 9);
+    g.fillStyle = '#8a3b47'; g.fillRect(b.x + 2, b.y + 14, b.w - 4, 1);
+    g.fillStyle = '#f4e4c1'; g.fillRect(b.x + 4, b.y + 5, 13, 8);
+    g.fillStyle = '#4a3524'; g.fillRect(b.x + 1, b.y + b.h - 6, 3, 6); g.fillRect(b.x + b.w - 4, b.y + b.h - 6, 3, 6);
+    // table with a lamp
+    const tx = L.table.x, ty = L.table.y;
+    g.fillStyle = '#6b4a2a'; g.fillRect(tx, ty, 34, 5);
+    g.fillStyle = '#8a6239'; g.fillRect(tx, ty, 34, 2);
+    g.fillRect(tx + 3, ty + 5, 3, 20); g.fillRect(tx + 30, ty + 5, 3, 20);
+    g.fillStyle = '#4a3524'; g.fillRect(tx + 13, ty - 7, 7, 7);
+    g.fillStyle = '#f2c14b'; g.fillRect(tx + 14, ty - 6, 5, 5);
+    g.globalAlpha = .18; g.fillStyle = '#f2c14b';
+    g.beginPath(); g.ellipse(tx + 17, ty + 2, 22, 12, 0, 0, 6.3); g.fill(); g.globalAlpha = 1;
+    // hearth
+    const h = L.hearth;
+    g.fillStyle = '#6f6d68'; g.fillRect(h.x, h.y, h.w, h.h);
+    g.fillStyle = '#8d8b85'; g.fillRect(h.x, h.y, h.w, 2);
+    g.fillStyle = '#2b1f1a'; g.fillRect(h.x + 3, h.y + 4, h.w - 6, h.h - 4);
+    const fl = 2 + Math.round(Math.abs(Math.sin(nowSec*3)) * 3);
+    g.fillStyle = '#d1495b'; g.fillRect(h.x + 6, h.y + h.h - fl - 1, h.w - 12, fl);
+    g.fillStyle = '#f2c14b'; g.fillRect(h.x + 8, h.y + h.h - Math.round(fl/2) - 1, h.w - 16, Math.round(fl/2) + 1);
+    g.globalAlpha = .12; g.fillStyle = '#f2c14b';
+    g.beginPath(); g.ellipse(h.x + h.w/2, h.y + h.h, 22, 12, 0, 0, 6.3); g.fill(); g.globalAlpha = 1;
+  } else {
+    // nest boxes, with what is waiting in them
+    const nx = L.nest.x, ny = L.nest.y;
+    g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(nx + 2, ny + L.nest.h - 2, L.nest.w - 4, 2);
+    g.fillStyle = '#5c3a1e'; g.fillRect(nx, ny, 42, 26);
+    g.fillStyle = '#7a4f2a'; g.fillRect(nx + 2, ny + 2, 38, 22);
+    g.fillStyle = '#4a3524'; g.fillRect(nx + 20, ny + 2, 2, 22);
+    g.fillStyle = '#c9a567';
+    g.fillRect(nx + 3, ny + 16, 17, 7); g.fillRect(nx + 22, ny + 16, 17, 7);
+    const prod = basketOf(inside.t);
+    if(prod){
+      const img = SPR[prod.prod];
+      for(let i = 0; i < Math.min(prod.n, 4); i++){
+        const px = nx + 4 + (i % 2) * 18 + (i > 1 ? 6 : 0), py = ny + 6 + (i > 1 ? 4 : 0);
+        if(img) blit(g, img, px, py);
+      }
+      g.textAlign = 'left'; g.font = '5px ui-monospace, monospace'; g.fillStyle = '#f4e4c1';
+      g.fillText(prod.n + ' ' + goodName(prod.prod), nx, ny - 3);
+    } else {
+      g.textAlign = 'left'; g.font = '5px ui-monospace, monospace'; g.fillStyle = 'rgba(244,228,193,.7)';
+      g.fillText('nest empty', nx, ny - 3);
+    }
+    // feed sack and a water bowl
+    const sx = L.sack.x, sy = L.sack.y;
+    g.fillStyle = '#b08a5a'; g.fillRect(sx + 2, sy + 6, 26, 18);
+    g.fillStyle = '#9c7748'; g.fillRect(sx + 2, sy + 6, 26, 3);
+    g.fillStyle = '#c9a567'; g.fillRect(sx + 8, sy + 2, 14, 5);
+    g.fillStyle = '#6b5436'; g.fillRect(sx + 7, sy + 13, 16, 2); g.fillRect(sx + 9, sy + 17, 12, 1);
+    const bowlFull = raining() || S.bld.some(b => b.t === 'trough' && (b.fill|0) > 0);
+    g.fillStyle = '#6f6d68'; g.fillRect(L.bowl.x, L.bowl.y, L.bowl.w, L.bowl.h);
+    g.fillStyle = bowlFull ? '#4a90c2' : '#3a2d22'; g.fillRect(L.bowl.x + 1, L.bowl.y + 1, L.bowl.w - 2, 3);
+    // straw across the floor
+    g.fillStyle = 'rgba(201,165,103,.85)';
+    for(let i = 0; i < 26; i++){
+      const px = r.x + 6 + ((i * 37) % (r.w - 14)), py = floorY + 4 + ((i * 13) % 24);
+      g.fillRect(px, py, 4, 1);
+      if(i % 3 === 0) g.fillRect(px + 1, py + 1, 2, 1);
+    }
+    // the herd, on the straw
+    const herd = S.animals.filter(a => ANIMALS[a.t].house === inside.t);
+    herd.slice(0, 6).forEach((a, i) => {
+      const sp = ANIMALS[a.t], img = SPR[a.t];
+      const x = r.x + 14 + i * (sp.w + 9), y = floorY + 6 + (i % 2 ? 7 : 0);
+      g.fillStyle = 'rgba(0,0,0,.2)';
+      g.beginPath(); g.ellipse(x + sp.w/2, y + sp.h, sp.w*.45, 2, 0, 0, 6.3); g.fill();
+      blit(g, img, x, y);
+      if(a.hp < 99.5){
+        g.fillStyle = '#2b1f1a'; g.fillRect(x - 1, y - 5, 16, 4);
+        g.fillStyle = a.hp > 60 ? '#6ab04c' : a.hp > 30 ? '#f2c14b' : '#d1495b';
+        g.fillRect(x, y - 4, Math.max(1, Math.round(14 * a.hp / 100)), 2);
+      }
+      if(a.fed <= 0){
+        const my = a.hp < 99.5 ? y - 12 : y - 8;
+        g.fillStyle = '#d1495b';
+        g.fillRect(x + sp.w/2 - 1, my, 2, 4); g.fillRect(x + sp.w/2 - 1, my + 5, 2, 1);
+      }
+    });
+    if(!herd.length){
+      g.textAlign = 'center'; g.font = '6px ui-monospace, monospace'; g.fillStyle = 'rgba(244,228,193,.75)';
+      g.fillText('Nobody lives here yet — buy an animal', r.x + r.w/2, floorY - 8);
+    }
+  }
+
+  // a lantern hanging from the beam
+  g.fillStyle = '#4a3524'; g.fillRect(r.x + r.w - 20, r.y + 4, 1, 6);
+  g.fillStyle = '#2b1f1a'; g.fillRect(r.x + r.w - 23, r.y + 10, 7, 7);
+  g.fillStyle = '#f2c14b'; g.fillRect(r.x + r.w - 22, r.y + 11, 5, 5);
+  g.globalAlpha = .13; g.fillStyle = '#f2c14b';
+  g.beginPath(); g.ellipse(r.x + r.w - 19, r.y + 14, 20, 16, 0, 0, 6.3); g.fill(); g.globalAlpha = 1;
+
+  // the farmer, just inside the door
+  drawPlayerAt(g, door.x + door.w + 10, r.y + r.h - 2);
+
+  g.textAlign = 'left'; g.font = '7px ui-monospace, monospace';
+  g.fillStyle = '#f4e4c1';
+  g.fillText(room.name + ' — tap the door to step back out', r.x + 2, r.y - 4);
 }
 
 /* rain, and the odd flash of lightning, over the whole viewport */
@@ -4177,6 +4495,7 @@ function frame(ts){
   const real = now();
   if(paused || document.hidden){
     lastSim = real;
+    stepDayCut(dt);
     render(0);
     return;
   }
@@ -4233,6 +4552,7 @@ function frame(ts){
       if(view.refollow && !pending){ view.refollow = false; view.free = false; }
     }
   }
+  stepDayCut(dt);
   if(player.acting > 0) player.acting -= dt;
   stepNpcs(dt);
   stepHands(dt);
