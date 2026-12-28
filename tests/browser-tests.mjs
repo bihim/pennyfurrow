@@ -783,8 +783,35 @@ lines.push('== keys follow the screen in both views');
   await ev('setView("flat");');
 }
 
+lines.push('== the free cottage, through the build sheet');
+{
+  await ev('closeModal(); hardReset(); hardReset();');     // two taps: a clean farm
+  await sleep(900);
+  await helpers();
+  ok(await ev('S.coins') === 20, 'a fresh farm has 20 coins', await ev('S.coins'));
+  await clickSel('[data-open="build"]');
+  await sleep(250);
+  const btn = await ev(`(()=>{const b=document.querySelector('[data-place=home]');
+    return b ? JSON.stringify({dis: b.disabled, row: b.parentElement.textContent.slice(0,40)}) : 'none'})()`);
+  const info = JSON.parse(btn);
+  ok(info.dis === false, 'the cottage can be placed with no money', info);
+  ok(info.row.includes('free'), 'and the sheet says it is free', info.row);
+  await clickSel('[data-place="home"]');
+  await clickTile(3, 8);
+  await sleep(700);
+  ok(await ev('hasB("home")') === true, 'the cottage went up where it was tapped');
+  ok(await ev('S.coins') === 20, 'and it cost nothing', await ev('S.coins'));
+  // taking it down again must not mint coins
+  await ev('closeModal(); startPlace("remove");');
+  await clickTile(3, 8);
+  await sleep(600);
+  ok(await ev('hasB("home")') === false, 'the cottage came back down');
+  ok(await ev('S.coins') === 20, 'removing a free cottage refunds nothing', await ev('S.coins'));
+  await ev('endPlace(); S.coins = 99999; startPlace("home"); doPlace(3,8); endPlace();');
+}
+
 lines.push('== pause');
-await ev('closeModal(); setPaused(false); S.plots[0].crop = "wheat"; S.plots[0].prog = 0; S.plots[0].wet = 99;');
+await ev('closeModal(); setPaused(false); __till(3); S.plots[0].crop = "wheat"; S.plots[0].prog = 0; S.plots[0].wet = 99;');
 await sleep(700);
 ok(await ev('S.plots[0].prog') > 0, 'the farm runs while you watch', await ev('S.plots[0].prog'));
 await clickSel('#bPause');
@@ -805,15 +832,52 @@ lines.push('== shelter, the free cottage and the seed picker');
 ok(await ev('placeCost("home")') === 0 || await ev('hasB("home")') === true,
    'your first cottage costs nothing', await ev('placeCost("home")'));
 {
+  await ev(`S.coins = 99999; if(!hasB('coop')){ startPlace('coop'); doPlace(14,3); endPlace(); } 1`);
   await ev(`S.weather='storm'; S.wLeft=600; S.animals = [{id:70,t:'chicken',fed:500,pt:0,stock:0,hp:100,dry:0,
     x:4*16,y:4*16,tx:4*16,ty:4*16,wait:9,flip:false}];`);
   ok(await ev('wantsShelter()') === true, 'a storm sends the animals in');
   await ev('for(let i=0;i<600;i++) stepWorld(0.1, false);');
   ok(await ev('S.animals[0].inside') === true, 'the chicken took cover in its coop', await ev('S.animals[0].inside'));
   ok(await ev('sceneItems().some(i => i.k === "animal")') === false, 'a sheltering animal is out of the field');
+  const at = JSON.parse(await ev('JSON.stringify([Math.floor((S.animals[0].x+6)/16), Math.floor((S.animals[0].y+6)/16)])'));
+  ok(await ev(`blocked(${at[0]}, ${at[1]}, true)`) === false, 'it shelters beside the coop, not inside the walls', at);
   await ev(`S.weather='sun'; S.wLeft=900; S.t = DAY_LEN*0.5;`);
-  await ev('for(let i=0;i<40;i++) stepWorld(0.1, false);');
+  await ev('for(let i=0;i<120;i++) stepWorld(0.1, false);');
   ok(await ev('S.animals[0].inside') === false, 'and comes back out when it clears');
+  {
+    const p0 = JSON.parse(await ev('JSON.stringify([S.animals[0].x, S.animals[0].y])'));
+    await ev('for(let i=0;i<300;i++) stepWorld(0.1, false);');
+    const p1 = JSON.parse(await ev('JSON.stringify([S.animals[0].x, S.animals[0].y])'));
+    ok(Math.hypot(p1[0]-p0[0], p1[1]-p0[1]) > 2, 'it is free to wander again, not stuck', [p0, p1]);
+  }
+  {
+    // a fence between the animal and its shed must still hold
+    await ev(`S.coins = 99999; S.fences = [];
+      for(let y = 2; y < 11; y++){ startPlace('fence'); doPlace(7, y); }
+      endPlace();
+      S.animals = [{id:71,t:'chicken',fed:500,pt:0,stock:0,hp:100,dry:0,pen:false,
+        x:3*16,y:6*16,tx:3*16,ty:6*16,wait:9,flip:false}];
+      S.weather='storm'; S.wLeft=900;`);
+    const coop = JSON.parse(await ev('JSON.stringify([bldOf("coop").x, bldOf("coop").y])'));
+    await ev('for(let i=0;i<600;i++) stepWorld(0.1, false);');
+    const x = await ev('S.animals[0].x');
+    ok(coop[0] < 7 || x < 7*16, 'a fence stops an animal walking home through it', [coop, x]);
+    await ev('S.fences = []; S.weather = "sun"; bgKey = "";');
+  }
+  {
+    // the Animals sheet can herd them in and let them out by hand
+    await ev('S.weather="sun"; S.t = DAY_LEN*0.5; openAnimals();');
+    await sleep(200);
+    await clickSel('[data-pen="1"]');
+    await sleep(200);
+    ok(await ev('S.animals.every(a => a.pen)') === true, 'Bring them in pens every animal');
+    await ev('for(let i=0;i<400;i++) stepWorld(0.1, false);');
+    ok(await ev('S.animals[0].inside') === true, 'and they go to the shed in broad daylight');
+    await clickSel('[data-pen="0"]');
+    await sleep(200);
+    ok(await ev('S.animals.every(a => !a.pen)') === true, 'Let them out releases them');
+    await ev('closeModal();');
+  }
 }
 {
   await ev('S.inv.seeds = {wheat:3, carrot:2}; S.stats.harvests = 99; tool = "seed"; seedSel = "wheat"; seedSig=""; renderBar();');
@@ -829,7 +893,16 @@ ok(await ev('placeCost("home")') === 0 || await ev('hasB("home")') === true,
   await ev('__till(PLOT_MAX); S.plots[2].crop = null;');
   await ev('actOnPlot(2)');
   ok(await ev('S.plots[2].crop') === 'carrot', 'planting with Auto sows that seed', await ev('S.plots[2].crop'));
-  await ev('seedSel = "wheat";');
+  // a chosen seed is a choice: running out must not silently sow something else
+  await ev('seedSel = "carrot"; S.seed = "carrot"; S.inv.seeds = {wheat:4}; S.plots[3].crop = null;');
+  await ev('actOnPlot(3)');
+  ok(await ev('S.plots[3].crop') === null, 'an empty seed packet plants nothing', await ev('S.plots[3].crop'));
+  ok(await ev('seedFor("carrot")') === 'carrot', 'and the choice is kept', await ev('seedFor("carrot")'));
+  await ev('closeModal(); seedSel = "wheat"; S.seed = "wheat"; save();');
+  await send('Page.navigate', {url: URL_});
+  await sleep(2200);
+  await helpers();
+  ok(await ev('seedSel') === 'wheat', 'the planting choice survives a reload', await ev('seedSel'));
 }
 
 lines.push('== hired hands');
@@ -892,7 +965,18 @@ ok(await ev('S.view') === 'iso', 'the choice is remembered in the save');
   await sleep(2500);
   ok(await ev('S.plots[0].crop') === 'wheat', 'an isometric tap plants the plot under the cursor', await ev('S.plots[0].crop'));
 }
-await ev('recenter();'); await sleep(500); await shot('i_farm');
+// daytime, with the placement ghost up and the cursor over a tile
+await ev('S.t = DAY_LEN*0.45; recenter(); S.coins = 9999; startPlace("fence");');
+{
+  const r = JSON.parse(await ev(`(()=>{ const p = VM.project(9*16+8, 8*16+8);
+    const q = document.getElementById('game').getBoundingClientRect();
+    return JSON.stringify({x: q.left + (p.x - cam.x)/view.w*q.width, y: q.top + (p.y - cam.y)/view.h*q.height}); })()`));
+  await send('Input.dispatchMouseEvent', {type:'mouseMoved', x:r.x, y:r.y, pointerType:'mouse'});
+  await sleep(400);
+  ok(await ev('hover && hover.tx') === 9, 'the isometric cursor lands on the tile under it', await ev('hover && hover.tx'));
+}
+await sleep(400); await shot('i_farm');
+await ev('endPlace();');
 await ev('setZoom(2.2);'); await sleep(500); await shot('i_zoom');
 await send('Emulation.setDeviceMetricsOverride', {width:390, height:844, deviceScaleFactor:2, mobile:true});
 await ev('window.dispatchEvent(new Event("resize")); setZoom(1); recenter();');

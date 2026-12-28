@@ -1,4 +1,4 @@
-# Loamlight
+# Pennyfurrow
 
 A small pixel farming sim in **one file**: `index.html`. Start with bare grass and one
 seed, and end up with twelve plots you tilled yourself, fenced pasture, sheds, hired
@@ -31,9 +31,11 @@ xdg-open index.html      # or: python3 -m http.server 8000
   Crops left outside a fence get eaten by any hungry animal that wanders over.
 - **Weather** runs sunny / cloudy / rainy / stormy. Rain waters every plot and fills the
   troughs; sun dries the soil faster. The goal chip tells you what the farm needs next.
-- **Animals** have a health bar. No feed or no water and it drops; empty and the animal
-  dies. Feeding restores it, a filled trough keeps them watered, rain counts as water.
-  Being away never kills them — offline time floors their health and caps their thirst.
+- **Animals** have a health bar. No feed, no water, or a storm they are left out in,
+  and it drops; empty and the animal dies. Feeding restores it, a filled trough keeps
+  them watered, rain counts as water. They go into their shed on their own at night and
+  in a storm, and the Animals sheet can bring them in or let them out by hand. Nothing
+  can die while the game is closed, because the clock does not run then.
 - **Produce collects in a basket** by the shed. Tap the shed to gather the eggs, wool
   or milk waiting there.
 - **Cottage**: tap it to sleep through to morning. **Villagers** (Mara, Tomas, Ivy) ask
@@ -124,7 +126,7 @@ from the ☰ menu (two taps).
 
 ```
 node tests/logic-tests.mjs      # 109 checks: rules, economy, saves, pacing
-node tests/browser-tests.mjs    # 150 checks: real clicks, touches, placement, weather,
+node tests/browser-tests.mjs    # 167 checks: real clicks, touches, placement, weather,
                                 #             animal health, shelter, pause, the seed
                                 #             picker, market and spoilage, hands,
                                 #             the isometric view, footsteps and audio
@@ -139,16 +141,17 @@ the folder itself, and drops screenshots in `/tmp/pixelfarm-shots`.
 
 ## Where it lives
 
-- **Play it:** <https://bihim.github.io/loamlight/>
-- **Repo:** <https://github.com/bihim/loamlight> (GitHub Pages serves `main`, root folder)
+- **Play it:** <https://bihim.github.io/pennyfurrow/>
+- **Repo:** <https://github.com/bihim/pennyfurrow> (GitHub Pages serves `main`, root folder)
 
 `WORKLOG.md` is the running record of what is built, what was decided and why, and
 what is still open — read that first if you are picking this up cold.
 
 ## Hosting
 
-This folder lives **inside the parent `~/Documents/Projects` git repo**, so it is not a
-repo of its own yet.
+This folder is its own git repo, pushed to `bihim/pennyfurrow` and served by GitHub
+Pages from `main`. The parent `~/Documents/Projects` repo no longer tracks these files,
+so GitHub is the backup now.
 
 - **Vercel** — `vercel` from this folder, or import it as a project with the root
   directory set to `pixel_farming_simulator`. No framework, no build command; it is a
@@ -156,8 +159,8 @@ repo of its own yet.
 - **GitHub Pages** — Pages serves a repository, so this folder needs its own:
   ```
   cd pixel_farming_simulator
-  git init && git add . && git commit -m "Loamlight"
-  gh repo create loamlight --public --source=. --push
+  git init && git add . && git commit -m "Pennyfurrow"
+  gh repo create pennyfurrow --public --source=. --push
   ```
   then enable Pages on the `main` branch, root folder. (Creating a repo here makes it a
   nested repo inside `Projects`; if the parent's daily backup should keep tracking these

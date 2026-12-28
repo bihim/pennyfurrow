@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#2b1f1a">
-<meta name="description" content="Loamlight — start with one seed and a free cottage, and grow a farm: crops, animals, weather, hired hands and a market that moves. No install, saves locally.">
+<meta name="description" content="Pennyfurrow — start with one seed and a free cottage, and grow a farm: crops, animals, weather, hired hands and a market that moves. No install, saves locally.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=&apos;http://www.w3.org/2000/svg&apos; viewBox=&apos;0 0 16 16&apos; shape-rendering=&apos;crispEdges&apos;%3E%3Crect width=&apos;16&apos; height=&apos;16&apos; fill=&apos;%236d9e45&apos;/%3E%3Crect x=&apos;7&apos; y=&apos;6&apos; width=&apos;2&apos; height=&apos;7&apos; fill=&apos;%234f8b36&apos;/%3E%3Crect x=&apos;3&apos; y=&apos;7&apos; width=&apos;4&apos; height=&apos;2&apos; fill=&apos;%23619c42&apos;/%3E%3Crect x=&apos;9&apos; y=&apos;9&apos; width=&apos;4&apos; height=&apos;2&apos; fill=&apos;%23619c42&apos;/%3E%3Crect x=&apos;5&apos; y=&apos;2&apos; width=&apos;6&apos; height=&apos;4&apos; fill=&apos;%23e8c96a&apos;/%3E%3C/svg%3E">
-<title>Loamlight</title>
+<title>Pennyfurrow</title>
 <style>
   :root{
     --ink:#2b1f1a; --wood:#7a4f2a; --wood2:#5c3a1e; --paper:#f4e4c1; --paper2:#e2cda2;
@@ -97,7 +97,7 @@
   /* ---------- toast / banner ---------- */
   /* tool dock: sits on the game itself, so the controls are where you look */
   #dock{position:absolute; left:6px; bottom:6px; z-index:25; display:flex; gap:5px; flex-wrap:wrap; max-width:calc(100% - 52px)}
-  #seedbar{position:absolute; left:6px; bottom:62px; z-index:25; display:flex; gap:4px; flex-wrap:wrap;
+  #seedbar{position:absolute; left:6px; bottom:6px; z-index:25; display:flex; gap:4px; flex-wrap:wrap;
     max-width:calc(100% - 52px)}
   #seedbar.hidden{display:none}
   .seedpick{display:flex; align-items:center; gap:3px; padding:3px 6px; border:2px solid #4a3524;
@@ -780,7 +780,7 @@ function freshState(){
     inv: {seeds:{wheat:1}, goods:{}},
     stats: {planted:0, watered:0, harvests:0, sold:0, earned:0, fed:0, got:{}},
     quest: 0, muted: false, musicOff: false,
-    weather: 'sun', wLeft: 240, dayLen: 300, price: {}, hist: {}, view: 'flat',
+    weather: 'sun', wLeft: 240, dayLen: 300, price: {}, hist: {}, view: 'flat', seed: 'wheat',
     vol: {master: VOL_DEF.master, sfx: VOL_DEF.sfx, music: VOL_DEF.music, nature: VOL_DEF.nature},
     savedAt: now(), born: now()
   };
@@ -934,6 +934,7 @@ function load(){
     for(const h of f.hands) f.nextId = Math.max(f.nextId, h.id + 1);
 
     f.view = d.view === 'iso' ? 'iso' : 'flat';
+    f.seed = (d.seed === 'auto' || CROPS[d.seed]) ? d.seed : 'wheat';
 
     f.npc = {};
     const dnp = obj(d.npc);
@@ -978,6 +979,7 @@ function load(){
                 fed: clamp(num(a.fed, 0), 0, sp.fedFor), pt: clamp(num(a.pt, 0), 0, sp.prodT),
                 stock: clamp(a.stock | 0, 0, sp.cap),
                 hp: clamp(num(a.hp, 100), 0, 100), dry: clamp(num(a.dry, 0), 0, THIRST_SECS*2),
+                pen: !!a.pen,
                 x, y, tx:x, ty:y, wait: 1, flip: !!a.flip};
       });
     for(const a of f.animals){
@@ -1260,7 +1262,9 @@ function handWork(h){
   if(h.job === 'plant'){
     const i = S.plots.findIndex(p => !p.crop);
     if(i < 0) return null;
-    const seed = CROP_IDS.slice().reverse().find(id => seedsOf(id) > 0 && cropUnlocked(id));
+    // the planter sows what you chose; Auto means the best seed in the bag
+    const seed = seedSel === 'auto' ? bestSeed()
+               : (seedsOf(seedSel) > 0 ? seedSel : null);
     if(!seed) return null;
     return {p: S.plots[i], run(){
       const p = S.plots[i];
@@ -1782,6 +1786,7 @@ function doPlace(tx, ty){
     S.fences.push({x:tx, y:ty, g: type === 'gate' ? 1 : 0});
     SFX.build(); poof(tx*TILE+8, ty*TILE+10, '#9a6b3c', 5);
   } else {
+    if(type === 'home' && cost > 0) S.b.paidHome = 1;
     S.bld.push({t:type, x:tx, y:ty, fill:0});
     if(type === 'coop' || type === 'barn') S.b[type] = 1;
     SFX.build(); poof(tx*TILE+16, ty*TILE+16, '#c9a567', 12);
@@ -1810,7 +1815,9 @@ function doRemove(tx, ty){
     const b = S.bld[bi];
     const living = S.animals.some(a => ANIMALS[a.t].house === b.t);
     if(living){ SFX.bad(); toast('Your animals live there'); return; }
-    const back = Math.round((BUILDS[b.t] ? BUILDS[b.t].cost : 0) / 2);
+    // you only get back half of what you paid, and the first cottage was free
+    const paid = (b.t === 'home' && !S.b.paidHome) ? 0 : (BUILDS[b.t] ? BUILDS[b.t].cost : 0);
+    const back = Math.round(paid / 2);
     S.bld.splice(bi,1);
     if(b.t === 'coop' || b.t === 'barn') S.b[b.t] = 0;
     S.coins += back; SFX.build(); toast(PLACE[b.t].name + ' taken down (+' + back + ')');
@@ -1835,7 +1842,8 @@ function banner(msg){
 
 /* tool selection */
 let tool = 'hand';            // hand | hoe | can | seed | feed
-let seedSel = 'wheat';            // a crop id, or 'auto' for the best seed you hold
+/* The planting choice lives in the save: a crop id, or 'auto'. */
+let seedSel = 'wheat';
 /* The most valuable unlocked seed in the bag, by coins per minute. */
 function bestSeed(){
   let best = null, rate = -1;
@@ -1852,7 +1860,7 @@ function bestSeed(){
 function seedFor(sel){
   const s = sel || seedSel;
   if(s === 'auto') return bestSeed();
-  return seedsOf(s) > 0 ? s : bestSeed();
+  return CROPS[s] ? s : bestSeed();       // what you chose, even if the bag is empty
 }
 const seedName = sel => (sel === 'auto' ? 'best seed' : CROPS[sel] ? CROPS[sel].name : 'seed');
 
@@ -1929,7 +1937,11 @@ function actOnPlot(i, withTool, withSeed){
   }
   if(act === 'seed'){
     if(p.crop){ toast('Something already grows here'); return; }
-    if(seedsOf(seed) <= 0){ SFX.bad(); toast('No ' + CROPS[seed].name + ' seeds — buy some'); openShop('seeds'); return; }
+    if(!seed || seedsOf(seed) <= 0){
+      SFX.bad();
+      toast(seed ? 'No ' + CROPS[seed].name + ' seeds — buy some' : 'No seeds at all — buy some');
+      openShop('seeds'); return;
+    }
     addSeed(seed, -1);
     p.crop = seed; p.prog = 0; p.cyc = 0; p.picks = CROPS[seed].picks || 1;
     S.stats.planted++; SFX.plant(); poof(cx, cy-2, CROPS[seed].color, 5);
@@ -2021,7 +2033,7 @@ function sellAll(){
 function buySeed(id, n){
   const c = CROPS[id], cost = c.seed * n;
   if(S.coins < cost){ SFX.bad(); toast('Not enough coins'); return; }
-  S.coins -= cost; addSeed(id, n); seedSel = id; SFX.coin();
+  S.coins -= cost; addSeed(id, n); seedSel = id; S.seed = id; seedSig = ''; SFX.coin();
   toast('Bought ' + n + ' ' + c.name + ' seed' + (n>1?'s':''));
 }
 /* A free tile near a building, for spawning and for wandering. */
@@ -2045,7 +2057,7 @@ function buyAnimal(t){
   const home = bldOf(sp.house);
   const sp0 = home ? spotNear(home, 2) : {x: 8*TILE, y: 8*TILE};
   const px = sp0.x, py = sp0.y;
-  S.animals.push({id:S.nextId++, t, fed:0, pt:0, stock:0, hp:100, dry:0,
+  S.animals.push({id:S.nextId++, t, fed:0, pt:0, stock:0, hp:100, dry:0, pen:false,
                   x:px, y:py, tx:px, ty:py, wait:1, flip:false});
   SFX.build(); banner('A ' + sp.name + ' joined the farm!');
 }
@@ -2149,6 +2161,7 @@ function stepWorld(dt, offline){
     if(drink){ a.dry = 0; const b = troughNear(a); if(b && !raining()) b.fill = Math.max(0, b.fill - dt*0.35); }
     else a.dry += dt;
     let hurt = 0;
+    if(S.weather === 'storm' && !a.inside) hurt += 100 / 900;   // left out in the weather
     if(a.fed <= 0) hurt += 100 / STARVE_SECS;
     if(a.dry > THIRST_SECS) hurt += 100 / THIRST_SECS;
     if(hurt > 0) a.hp = Math.max(offline ? OFFLINE_HP_FLOOR : 0, a.hp - hurt*dt);
@@ -2191,27 +2204,65 @@ function stepWorld(dt, offline){
     }
   }
 }
-/* A storm or nightfall sends the animals into their shed, if they have one. */
+/* A storm or nightfall sends the animals to their shed, if they have one and can
+   reach it. "Inside" means standing on the free tile at its door, not in the
+   solid footprint — walking into that would trap them there for good. */
 function wantsShelter(){
   const f = S.t / DAY_LEN;
   return S.weather === 'storm' || f < 0.22 || f > 0.86;
 }
 function shelterOf(a){
   const h = bldOf(ANIMALS[a.t].house);
-  return (h && wantsShelter()) ? h : null;
+  if(!h) return null;
+  if(a.pen) return h;                       // penned by hand: stay in
+  return wantsShelter() ? h : null;
+}
+/* The door tile: free, next to the shed, and reachable without crossing a fence. */
+function doorSpot(b){
+  const d = PLACE[b.t];
+  const ring = [];
+  for(let x = b.x - 1; x <= b.x + d.w; x++){ ring.push([x, b.y + d.h]); ring.push([x, b.y - 1]); }
+  for(let y = b.y; y < b.y + d.h; y++){ ring.push([b.x - 1, y]); ring.push([b.x + d.w, y]); }
+  for(const [tx,ty] of ring){
+    if(tx < 0 || ty < 0 || tx >= GW || ty >= GH) continue;
+    if(blocked(tx, ty, true)) continue;
+    return {x: tx*TILE + 2, y: ty*TILE + 2, tx, ty};
+  }
+  return null;
+}
+/* Anything standing on a tile it may not stand on steps off it. */
+function unstick(a){
+  const tx = Math.floor((a.x + 6)/TILE), ty = Math.floor((a.y + 6)/TILE);
+  if(!blocked(tx, ty, true)) return false;
+  for(let r = 1; r <= 3; r++){
+    for(let dx = -r; dx <= r; dx++) for(let dy = -r; dy <= r; dy++){
+      const nx = tx + dx, ny = ty + dy;
+      if(nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+      if(blocked(nx, ny, true)) continue;
+      a.x = nx*TILE + 2; a.y = ny*TILE + 2; a.tx = a.x; a.ty = a.y; a.inside = false;
+      return true;
+    }
+  }
+  return false;
 }
 function moveAnimal(a, dt){
   a.wait -= dt;
+  if(unstick(a)) return;
   const shed = shelterOf(a);
   if(shed){
-    const gx = (shed.x + 0.5)*TILE, gy = (shed.y + 1)*TILE;
-    const sx = gx - a.x, sy = gy - a.y, sd = Math.hypot(sx, sy);
-    if(sd < 4){ a.inside = true; a.tx = a.x; a.ty = a.y; return; }
-    a.inside = false;
-    const sp = 16*dt;
-    a.x += sx/sd*sp; a.y += sy/sd*sp; a.flip = sx < 0;
-    a.tx = a.x; a.ty = a.y;
-    return;
+    const door = doorSpot(shed);
+    if(door){
+      const sx = door.x - a.x, sy = door.y - a.y, sd = Math.hypot(sx, sy);
+      if(sd < 4){ a.inside = true; a.x = door.x; a.y = door.y; a.tx = a.x; a.ty = a.y; return; }
+      a.inside = false;
+      const sp = 16*dt;
+      const nx = a.x + sx/sd*sp, ny = a.y + sy/sd*sp;
+      // fences hold them even on the way home
+      if(!blocked(Math.floor((nx+6)/TILE), Math.floor((a.y+6)/TILE), true)) a.x = nx;
+      if(!blocked(Math.floor((a.x+6)/TILE), Math.floor((ny+6)/TILE), true)) a.y = ny;
+      a.flip = sx < 0; a.tx = a.x; a.ty = a.y;
+      return;
+    }
   }
   a.inside = false;
   const dx = a.tx - a.x, dy = a.ty - a.y, d = Math.hypot(dx,dy);
@@ -2699,6 +2750,7 @@ function renderBar(){
   }
 
   renderSeedBar();
+  placeSeedBar();
 
   const gt = advice();
   if(gt !== goalCache){ goalCache = gt; $('#goalchip').firstElementChild.textContent = gt; }
@@ -2728,11 +2780,19 @@ function renderSeedBar(){
     if(img) g.drawImage(img, 0, 0, 20, 20);
   });
 }
+/* Keep the seed strip just above the tool dock, which wraps on small screens. */
+function placeSeedBar(){
+  const bar = $('#seedbar'), dock = $('#dock');
+  if(!bar || !dock) return;
+  const h = dock.offsetHeight || 54;
+  const want = (h + 10) + 'px';
+  if(bar.style.bottom !== want) bar.style.bottom = want;
+}
 $('#seedbar').addEventListener('click', e => {
   const b = e.target.closest('button'); if(!b || !b.dataset.seed) return;
   unlockAudio(); SFX.click();
   if(b.dataset.seed === 'shop'){ openShop('seeds'); return; }
-  seedSel = b.dataset.seed;
+  seedSel = b.dataset.seed; S.seed = seedSel;
   if(tool !== 'seed' && tool !== 'hand') tool = 'seed';
   seedSig = '';
   renderBar();
@@ -2742,7 +2802,7 @@ $('#dock').addEventListener('click', e => {
   const b = e.target.closest('button'); if(!b || !b.dataset.tool) return;
   unlockAudio(); SFX.click();
   if(b.dataset.tool === 'seed' && tool === 'seed'){
-    seedSel = seedSel === 'auto' ? (bestSeed() || 'wheat') : 'auto';
+    seedSel = seedSel === 'auto' ? (bestSeed() || 'wheat') : 'auto'; S.seed = seedSel;
     seedSig = ''; renderBar();
     toast(seedSel === 'auto' ? 'Planting whatever pays best' : 'Planting ' + CROPS[seedSel].name);
   }
@@ -2838,8 +2898,14 @@ sheet.addEventListener('click', e => {
   if(d.collectid){ const a = S.animals.find(x=>x.id==d.collectid); if(a) collectFrom(a); return reopen(); }
   if(d.collectall){ collectHouse('coop'); collectHouse('barn'); return reopen(); }
   if(d.collecthouse){ collectHouse(d.collecthouse); return reopen(); }
+  if(d.pen){
+    const on = d.pen === '1';
+    S.animals.forEach(a => { a.pen = on; });
+    toast(on ? 'Herding them into the sheds' : 'Letting them out');
+    return reopen();
+  }
   if(d.feedall){ S.animals.forEach(a => { if(a.fed <= ANIMALS[a.t].fedFor*0.5) feedAnimal(a); }); return reopen(); }
-  if(d.pickseed){ seedSel = d.pickseed; tool='seed'; seedSig=''; renderBar(); closeModal();
+  if(d.pickseed){ seedSel = d.pickseed; S.seed = seedSel; tool='seed'; seedSig=''; renderBar(); closeModal();
                   toast('Planting ' + CROPS[seedSel].name); return; }
   if(d.freeseed){ addSeed('wheat',1); toast('A neighbour gave you a wheat seed'); SFX.coin(); return reopen(); }
   if(d.reset){ hardReset(); return; }
@@ -3003,7 +3069,11 @@ function openAnimals(){
     const anyHungry = S.animals.some(a=>a.fed <= ANIMALS[a.t].fedFor*0.5);
     body += '<div class="row" style="justify-content:flex-start;gap:6px;margin-bottom:8px">' +
       (anyStock ? '<button class="buy" data-collectall="1">Collect all baskets</button>' : '') +
-      (anyHungry ? '<button class="buy alt" data-feedall="1">Feed all</button>' : '') + '</div>';
+      (anyHungry ? '<button class="buy alt" data-feedall="1">Feed all</button>' : '') +
+      '<button class="buy alt" data-pen="' + (S.animals.every(a => a.pen) ? '0' : '1') + '">' +
+        (S.animals.every(a => a.pen) ? 'Let them out' : 'Bring them in') + '</button>' + '</div>' +
+      '<div class="note">Animals go in by themselves at night and in a storm, but only if ' +
+      'they have a shed and can reach it. Anything left out in a storm loses health.</div>';
     for(const house of ['coop','barn']){
       if(!hasB(house)) continue;
       const lines = nestOf(house).filter(k => (S.nest[k]|0) > 0)
@@ -3081,10 +3151,12 @@ function openBuild(){
   body += Object.keys(BUILDS).map(k => {
     const b = BUILDS[k];
     const owned = b.placed ? hasB(k) : !!S.b[k];
+    const price = b.placed ? placeCost(k) : b.cost;
     const act = b.placed
-      ? '<button class="buy" data-place="' + k + '"' + (S.coins < b.cost ? ' disabled' : '') + '>Place</button>'
+      ? '<button class="buy" data-place="' + k + '"' + (S.coins < price ? ' disabled' : '') + '>Place</button>'
       : '<button class="buy" data-build="' + k + '"' + (S.coins < b.cost ? ' disabled' : '') + '>Build</button>';
-    return '<div class="item"><div class="t"><b>' + b.name + '</b> — ' + b.cost + ' coins<em>' + b.desc + '</em></div>' +
+    return '<div class="item"><div class="t"><b>' + b.name + '</b> — ' +
+      (price ? price + ' coins' : 'free') + '<em>' + b.desc + '</em></div>' +
       (owned ? '<button class="buy" disabled>' + (b.placed ? 'Placed' : 'Built') + '</button>' : act) + '</div>';
   }).join('');
   openSheet('🔨 Build', body);
@@ -3113,21 +3185,23 @@ function openMenu(){
   modalKind = 'menu';
   const body =
     '<div class="note"><b>How to play</b><br>' +
-    'Tap the farm to walk and act. Pick a tool below, then tap a plot:<br>' +
-    '• <b>Hand</b> does the obvious thing: harvest, else plant, else water<br>' +
-    '• <b>Seeds</b> plant · <b>Can</b> water (refill at the well) · <b>Feed</b> animals<br>' +
+    'Tap the farm to walk and act. Pick a tool on the canvas, then tap a plot:<br>' +
+    '• <b>Auto</b> does the obvious thing: harvest, else plant, else water<br>' +
+    '• <b>Water</b> (refill at the well) · <b>Plant</b> · <b>Feed</b> your animals<br>' +
+    '• The strip above the tools picks the seed, or <b>Auto</b> for whatever pays best<br>' +
     'Keyboard: <b>WASD</b>/arrows walk (they follow the screen, so they work the ' +
-    'same in the isometric view), <b>E</b> act, <b>1-4</b> tools, <b>V</b> flips 2D/ISO, <b>Esc</b> close.<br>' +
+    'same in the isometric view), <b>E</b> act, <b>1-4</b> tools, <b>V</b> flips 2D/ISO, <b>P</b> pauses, <b>Esc</b> closes.<br>' +
     'Map: <b>drag</b> to move it, wheel or pinch to zoom, <b>+ −</b> buttons, <b>◎</b> re-centres on the farmer.<br>' +
-    'Crops keep growing while you are away (up to 8 hours), and animals never starve to death ' +
-    'while you are gone — but they will if you leave them hungry while you play.</div>' +
+    'The farm only runs while you are watching: close the tab, switch away or press ' +
+    '<b>P</b> and the clock stops exactly where it was. Animals left hungry, thirsty or ' +
+    'out in a storm while you play will lose health and can die.</div>' +
     '<div class="item"><div class="t"><b>What this farm teaches</b>' +
       '<em>Prices move daily and drift back to list — read the Prices tab before you sell.</em>' +
       '<em>Produce ages: tomatoes keep ' + shelfOf('tomato') + ' days, wool ' + shelfOf('wool') + '.</em>' +
       '<em>Hired hands cost a wage every morning, whether or not there was work.</em>' +
       '</div></div>' +
     '<div class="item"><div class="t"><b>Day length</b><em>One farm day takes ' + dayLen() +
-      ' real seconds right now.</em><em>Shorter days mean faster crops and faster prices.</em></div>' +
+      ' real seconds right now.</em><em>Crops grow on their own clock; this sets how fast the day, the weather and the market move.</em></div>' +
       '<div class="row" style="gap:4px">' +
       DAY_LENGTHS.map(n => '<button class="buy ' + (dayLen() === n ? '' : 'alt') + '" data-daylen="' + n + '">' +
         (n/60) + 'm</button>').join('') + '</div></div>' +
@@ -3148,7 +3222,7 @@ function openMenu(){
       (resetArmed ? 'Tap again to delete this farm for good — this cannot be undone.' : 'Deletes this farm for good.') +
       '</em></div>' +
     '<button class="buy warn" data-reset="1">' + (resetArmed ? 'Really delete' : 'Reset farm') + '</button></div>';
-  openSheet('☰ Loamlight', body);
+  openSheet('☰ Pennyfurrow', body);
 }
 let resetArmed = false, resetTimer = 0;
 function hardReset(){
@@ -3393,10 +3467,11 @@ let bg = null;  // the ground: grass, woods and paths. Nothing that casts a shad
 let bgKey = '';
 const FARM_TREES = [[0,1],[0,6],[1,11],[18,0],[19,4],[19,9],[2,0],[6,0],[10,1],[0,9]];
 function drawBackground(){
-  const key = 'g';
+  const key = 'g' + VM.id;
   if(bg && key === bgKey) return;
   bgKey = key;
   const MT = MARGIN / TILE;                         // margin, in tiles
+  const standUp = VM.id === 'iso';                  // iso draws the woods as items
   bg = document.createElement('canvas');
   bg.width = (WORLD_W + 2*MARGIN)*RES; bg.height = (WORLD_H + 2*MARGIN)*RES;
   bg.lw = WORLD_W + 2*MARGIN; bg.lh = WORLD_H + 2*MARGIN;
@@ -3408,12 +3483,29 @@ function drawBackground(){
     if(x >= -1 && x <= GW && y >= -1 && y <= GH) continue;
     const r = rngFrom((x+40)*73 + (y+40)*911);
     const edge = Math.min(-1-x, x-GW, -1-y, y-GH);   // 0 just outside the farm
-    if(r() < .30 + Math.max(0, Math.min(edge, 4)) * .12)
+    if(r() < .30 + Math.max(0, Math.min(edge, 4)) * .12 && !standUp)
       blit(g, treeSprite(100 + (((x*31 + y*17) % 6) + 6) % 6 * 37), x*TILE, y*TILE);
   }
   // paths
   for(let y=2;y<GH;y++) blit(g, TEX.path, 13*TILE, y*TILE);
   for(let x=2;x<14;x++) blit(g, TEX.path, x*TILE, 11*TILE);
+}
+
+/* The same woods the flat background bakes in, as a list, so the isometric
+   view can stand them up instead of smearing them across the ground. */
+let woodsCache = null;
+function marginTrees(){
+  if(woodsCache) return woodsCache;
+  const MT = MARGIN / TILE, out = [];
+  for(let y=-MT;y<GH+MT;y++) for(let x=-MT;x<GW+MT;x++){
+    if(x >= -1 && x <= GW && y >= -1 && y <= GH) continue;
+    const r = rngFrom((x+40)*73 + (y+40)*911);
+    const edge = Math.min(-1-x, x-GW, -1-y, y-GH);
+    if(r() < .30 + Math.max(0, Math.min(edge, 4)) * .12)
+      out.push([x, y, 100 + (((x*31 + y*17) % 6) + 6) % 6 * 37]);
+  }
+  woodsCache = out;
+  return out;
 }
 
 /* --------------------------- the scene, as data --------------------------
@@ -3433,6 +3525,8 @@ function sceneItems(){
     const t = FARM_TREES[i];
     out.push({k:'tree', seed:100 + (i % 6) * 37, x:t[0]*TILE, y:t[1]*TILE, w:TILE, d:TILE, h:16});
   }
+  if(VM.id === 'iso') for(const t of marginTrees())
+    out.push({k:'tree', seed:t[2], x:t[0]*TILE, y:t[1]*TILE, w:TILE, d:TILE, h:16});
   for(const a of S.animals){
     if(a.inside) continue;                   // under cover, out of sight
     const sp = ANIMALS[a.t];
@@ -3647,9 +3741,16 @@ function isoShadow(g, x, y, w, d){
   g.closePath(); g.fill();
 }
 /* upright art: drawn at the projected foot of its footprint */
+/* Screen x from the centre of the footprint, screen y from its front edge:
+   anchoring both at the front corner is what slid the art off its base. */
+function isoAnchor(x, y, w, d){
+  const mid = ISO.project(x + w/2, y + d/2, 0);
+  const front = ISO.project(x + w/2, y + d, 0);
+  return {x: mid.x, y: front.y};
+}
 function isoBillboard(g, img, it, dx, dy){
   if(!img) return;
-  const f = ISO.project(it.x + it.w/2, it.y + it.d, 0);
+  const f = isoAnchor(it.x, it.y, it.w, it.d);
   blit(g, img, Math.round(f.x - img.lw/2) + (dx||0), Math.round(f.y - img.lh) + (dy||0));
 }
 const ISO = {
@@ -3693,7 +3794,7 @@ const ISO = {
       if(p.crop){
         const t = p.prog / growTime(p);
         const spr = cropSprite(p.crop, cropStage(t, false), false);
-        const f = ISO.project(x + TILE/2, y + TILE, 0);
+        const f = isoAnchor(x, y, TILE, TILE);
         blit(g, spr, Math.round(f.x - spr.lw/2), Math.round(f.y - spr.lh + spr.oy));
         if(t >= 1){
           const bob = Math.sin(nowSec*4 + i) * 1.2;
@@ -3721,18 +3822,18 @@ const ISO = {
         else if(t === 'barn') isoBox(g, it.x, it.y, it.w, it.d, 30, '#6d2f29', '#9c3c34', '#b2453c');
         else isoBox(g, it.x, it.y, it.w, it.d, 28, '#7a4f2a', '#b2783f', '#c98a4b');
         // door on the front-left face
-        const dz = ISO.project(it.x + it.w*0.25, it.y + it.d, 12);
-        g.fillStyle = '#2b1f1a'; g.fillRect(dz.x - 3, dz.y - 1, 7, 12);
+        const dz = isoAnchor(it.x, it.y, it.w*0.5, it.d);
+        g.fillStyle = '#2b1f1a'; g.fillRect(dz.x - 3, dz.y - 13, 7, 12);
         const housed = S.animals.filter(a => a.inside && ANIMALS[a.t].house === t).length;
         if(housed){
-          const f = ISO.project(it.x + it.w/2, it.y, 12);
+          const f = isoAnchor(it.x, it.y, it.w, it.d/2);
           g.fillStyle = '#2b1f1a'; g.fillRect(f.x - 7, f.y - 20, 14, 9);
           g.fillStyle = '#f4e4c1'; g.fillRect(f.x - 5, f.y - 18, 2, 5);
           g.fillRect(f.x + 1, f.y - 18, Math.min(4, housed*2), 5);
         }
         const bask = basketOf(t);
         if(bask && bask.n > 0){
-          const f = ISO.project(it.x + it.w + 6, it.y + it.d, 0);
+          const f = isoAnchor(it.x + it.w, it.y, TILE, it.d);
           drawBasket(g, f.x - 8, f.y - 14, bask.prod, bask.n);
         }
         break;
@@ -3760,7 +3861,7 @@ const ISO = {
       case 'tree':   isoBillboard(g, treeSprite(it.seed), it, 0, 2); break;
       case 'animal': {
         const sp = ANIMALS[it.a.t], img = SPR[it.a.t];
-        const f = ISO.project(it.a.x + sp.w/2, it.a.y + sp.h, 0);
+        const f = isoAnchor(it.a.x, it.a.y, sp.w, sp.h);
         g.fillStyle = 'rgba(0,0,0,.2)';
         g.beginPath(); g.ellipse(f.x, f.y, sp.w*.45, sp.w*.2, 0, 0, 6.3); g.fill();
         g.save();
@@ -3805,7 +3906,7 @@ function setView(id){
   const mid = VM.unproject(cam.x + view.w/2, cam.y + view.h/2);
   VM = next;
   S.view = VM.id;
-  isoKey = '';
+  isoKey = ''; bgKey = '';          // the woods are baked flat or stood up per view
   fitCanvas();
   const p = VM.project(mid.x, mid.y);
   cam.x = p.x - view.w/2; cam.y = p.y - view.h/2;
@@ -4170,9 +4271,12 @@ function boot(){
   }
   lastSim = now(); lastFrame = performance.now();
 
-  // pick a sensible starting seed selection
-  const owned = CROP_IDS.find(id => seedsOf(id) > 0);
-  if(owned) seedSel = owned;
+  // the planting choice is part of the save; fall back to whatever is in the bag
+  seedSel = (S.seed === 'auto' || CROPS[S.seed]) ? S.seed : 'wheat';
+  if(seedSel !== 'auto' && seedsOf(seedSel) <= 0){
+    const owned = CROP_IDS.find(id => seedsOf(id) > 0);
+    if(owned) seedSel = owned;
+  }
 
   renderBar(); renderHud(); fitCanvas();
   requestAnimationFrame(() => { fitCanvas(); requestAnimationFrame(frame); });

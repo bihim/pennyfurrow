@@ -1,4 +1,4 @@
-# Loamlight — work log
+# Pennyfurrow — work log
 
 A running record so a fresh session can pick this up cold. Newest section last.
 
@@ -73,8 +73,10 @@ This session:
 15. First cottage is free; storms and night send animals into their shed.
 16. Seed picker strip above the tools: pick a seed, or Auto (best coins per minute).
 17. Settings: day length (2.5 / 5 / 10 / 20 min), 12-hour clock, pixel icons, reset.
-18. Tests rewritten for all of it: 109 logic checks, 150 browser checks, screenshots
+18. Tests rewritten for all of it: 109 logic checks, 167 browser checks, screenshots
     in `/tmp/pixelfarm-shots` (desktop, phone, isometric).
+19. Named **Pennyfurrow**, pushed to <https://github.com/bihim/pennyfurrow> and served
+    at <https://bihim.github.io/pennyfurrow/>.
 
 ## Deliberate decisions
 
@@ -84,12 +86,37 @@ This session:
 - Villagers leave after a delivery rather than lingering with nothing to say.
 - `PLOT_SPOTS` is kept only as a migration table and as a convenient grid for tests.
 
-## Not done / ideas
+## Reviewed and fixed after the first deploy
 
-- More content: beehive and honey, a pond and fishing, a greenhouse, decorations, and
-  roughly six more goals (append only).
-- Seasons on top of the weather, and crops that only grow in some of them.
-- A minimap and per-plot growth timers on the canvas.
+An advisor pass on the live build found these; all are fixed and covered by tests:
+
+- Sheltering animals walked into the solid shed footprint and could never leave, and
+  ignored fences on the way. They now stand on a free door tile, path around fences,
+  and an `unstick()` rule frees anything already standing where it should not be.
+- The free cottage still read "300 coins" in the Build sheet, and removing it refunded
+  150 — an unlimited coin loop. The sheet reads the real price, and the refund is half
+  of what was actually paid (`S.b.paidHome`).
+- A chosen seed silently fell back to the best seed when the packet ran out. It now
+  says so and opens the seed shop; only `auto` substitutes. The hired Planter follows
+  the same choice, and the choice is saved in `S.seed`.
+- Isometric art was anchored at the front corner of each footprint, so sprites sat left
+  of their base. `isoAnchor()` takes screen x from the centre and screen y from the
+  front edge. The margin woods are baked flat for the flat view and stood up as scene
+  items in the isometric one (`marginTrees()`); `bgKey` resets on a view change.
+- Storms now cost health for animals left outside, so shelter means something, and the
+  Animals sheet can bring them in or let them out by hand.
+
+## Requested but not built
+
+Asked for in conversation, not done:
+
+- More content: extra crops, animals and buildings (beehive and honey, a pond and
+  fishing, a greenhouse, decorations) and about six more goals (append only).
+- Per-plot crop timers drawn on the canvas, and a minimap.
+- Seasons layered on top of the weather.
+
+## Other ideas
+
 - Export / import of a save as text.
 - A real 3D renderer on the existing view seam.
 - Sound for rain and storms (the weather is currently silent).
